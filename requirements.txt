@@ -1,1 +1,4 @@
 ir-sim
+gymnasium
+numpy
+torch
