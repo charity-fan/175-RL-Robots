@@ -13,7 +13,7 @@ class VisitedMap(nn.Module):
 
         # Crop branch
         self.cnn = nn.Sequential(
-            nn.Conv2d(spec.CROP_CHANNELS, 16, kernel_size = 3, padding = 1)
+            nn.Conv2d(spec.CROP_CHANNELS, 16, kernel_size = 3, padding = 1),
             nn.ReLU(),
             nn.Conv2d(16, 32, kernel_size = 3, stride = 2, padding = 1),
             nn.ReLU(),
@@ -30,11 +30,11 @@ class VisitedMap(nn.Module):
 
     def initial_hidden(self, batch_size, device="cpu"):
         """
-        No recurrent state (memory is the crop supplied by the env)
+            No recurrent state (memory is the crop supplied by the env)
         """
         return None
 
     def forward(self, obs, hidden = None):
-        a = self.net(torch.cat([obs["scan"], obs["goal"]], dim=-1))
+        a = self.mlp(torch.cat([obs["scan"], obs["goal"]], dim=-1))
         b = self.cnn(obs["visited_crop"])
         return self.fuse(torch.cat([a, b], dim=-1)), None

@@ -4,7 +4,7 @@ from envs import spec
 
 def mlp(in_dim, out_dim, hidden_dim = 128):
     """
-    Two-layer MLP: in_dim -> hidden_dim -> out_dim, with ReLU after each layer.
+        Two-layer MLP: in_dim -> hidden_dim -> out_dim, with ReLU after each layer.
     """
     return nn.Sequential(
         nn.Linear(in_dim, hidden_dim),
@@ -21,7 +21,7 @@ class NoMemory(nn.Module):
 
     def initial_hidden(self, batch_size, device = "cpu"):
         """
-        Returns memory state at start of episode. None for this module.
+            Returns memory state at start of episode. None for this module.
         """
         return None
     
