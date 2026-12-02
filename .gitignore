@@ -3,3 +3,4 @@ __pycache__/
 checkpoints/
 saved_map/
 *.zip
+configs/_episode.yaml
