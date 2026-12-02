@@ -1,17 +1,19 @@
 import os
 import numpy as np
 import gymnasium as gym
+import matplotlib.pyplot as plt
 from gymnasium import spaces
 import irsim
 
 from maps.generate_maps import save_map, cell_to_world, TRAINING_SEEDS, WORLD_SIZE_M, CELL_M
+from envs import spec
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Simulation constants:
-N_BEAMS = 36
-RANGE_MAX = 2.0 # Max range of the LiDAR sensor in meters
-CROP = 11 # the size of the visited_crop observation (CROP x CROP)
+N_BEAMS = spec.N_BEAMS
+RANGE_MAX = spec.RANGE_MAX # Max range of the LiDAR sensor in meters
+CROP = spec.CROP # the size of the visited_crop observation (CROP x CROP)
 MAX_STEPS = 500
 GOAL_RADIUS = 0.3  # How close the robot must be to the goal to count as reaching it in meters
 ACTIONS = {0: (0.5, 0.0),     # forward: v (m/s), w (rad/s)
@@ -19,7 +21,8 @@ ACTIONS = {0: (0.5, 0.0),     # forward: v (m/s), w (rad/s)
            2: (0.0, -1.0)}    # turn right
 
 # PLACEHOLDER REWARD VALUES (I WILL EDIT THIS LATER)
-STEP_PENALTY, GOAL_BONUS, COLLISION_PENALTY = -0.01, 10.0, -1.0
+# changed collision penalty to -6
+STEP_PENALTY, GOAL_BONUS, COLLISION_PENALTY = -0.01, 10.0, -6.0
 
 
 # YAML World Template
@@ -68,6 +71,7 @@ class IRSimNavEnv(gym.Env):
         self.observation_space = spaces.Dict({
             "scan": spaces.Box(0.0, 1.0, shape=(N_BEAMS,), dtype=np.float32),
             "visited_crop": spaces.Box(0.0, 1.0, shape=(CROP, CROP), dtype=np.float32),
+            "goal": spaces.Box(-1.0, 1.0, shape=(spec.GOAL_DIM,), dtype=np.float32),
         })
         self.sim = None
         self.steps = 0
@@ -77,10 +81,13 @@ class IRSimNavEnv(gym.Env):
     # Helper functions
     def _close_sim(self):
         if self.sim is not None:
-            try:
-                self.sim.end(ending_time=0)   # VERIFY: skips the 3 s closing delay
-            except TypeError:
-                self.sim.end()
+            if self.render_mode == "human":
+                plt.close("all")
+            else:
+                try:
+                    self.sim.end(ending_time=0)   # VERIFY: skips the 3 s closing delay
+                except TypeError:
+                    self.sim.end()
             self.sim = None
 
     def _open_sim(self, map_seed):
@@ -107,11 +114,22 @@ class IRSimNavEnv(gym.Env):
     def _pose(self):
         return np.asarray(self.sim.get_robot_state(), dtype=float).flatten()[:3]
 
+    def _goal_obs(self):
+        x, y, theta = self._pose() # gets robot's position and heading (direction robot is facing)
+        dx, dy = self.goal_xy[0] - x, self.goal_xy[1] - y # offset from robot to the goal
+        max_dist = np.sqrt(2) * WORLD_SIZE_M
+        dist = min(np.hypot(dx, dy) / max_dist, 1.0)
+        bearing = np.arctan2(dy, dx) - theta  # goal's direction from robot's pov
+        return np.array([dist, np.cos(bearing), np.sin(bearing)], dtype=np.float32)
+
     def _get_obs(self):
         ranges = np.asarray(self.sim.get_lidar_scan()["ranges"], dtype=np.float32)
         scan = np.clip(ranges / RANGE_MAX, 0.0, 1.0).astype(np.float32)
-        return {"scan": scan,
-                "visited_crop": np.zeros((CROP, CROP), dtype=np.float32)}  # filled in on Day 2
+        return {
+                    "scan": scan,
+                    "visited_crop": np.zeros((CROP, CROP), dtype=np.float32),
+                    "goal": self._goal_obs(),
+                }  # filled in on Day 2
 
     # Gymnasium API
     def reset(self, *, seed=None, options=None):
@@ -123,6 +141,11 @@ class IRSimNavEnv(gym.Env):
         self._close_sim()
         self._open_sim(self.map_seed)
         self.steps = 0
+
+        # save starting distance
+        x, y, theta = self._pose()
+        self.prev_dist = float(np.hypot(self.goal_xy[0] - x, self.goal_xy[1] - y))
+        
         return self._get_obs(), {"map_seed": self.map_seed}
 
     def step(self, action):
@@ -139,7 +162,10 @@ class IRSimNavEnv(gym.Env):
         terminated = collided or reached
         truncated = (self.steps >= self.max_steps) and not terminated
 
-        reward = STEP_PENALTY
+        # increasing reward if robot moved closer to goal, penalizing if moving away
+        # 2.0 is a manually chosen heuristic; might need to tune later
+        reward = STEP_PENALTY + 2.0 * (self.prev_dist - goal_dist)
+        self.prev_dist = goal_dist # update prev distance for next move
         if reached:
             reward += GOAL_BONUS
         if collided:
