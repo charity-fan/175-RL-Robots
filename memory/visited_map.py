@@ -3,6 +3,7 @@ import torch.nn as nn
 from envs import spec
 from memory.no_memory import mlp
 
+
 class VisitedMap(nn.Module):
     def __init__(self, feature_dim = 64, crop_feature_dim = 64):
         super().__init__()
@@ -30,11 +31,24 @@ class VisitedMap(nn.Module):
 
     def initial_hidden(self, batch_size, device="cpu"):
         """
-            No recurrent state (memory is the crop supplied by the env)
+        No recurrent state (memory is the crop supplied by the env)
         """
         return None
 
     def forward(self, obs, hidden = None):
+
+        # Process LiDAR and goal observations
         a = self.mlp(torch.cat([obs["scan"], obs["goal"]], dim=-1))
-        b = self.cnn(obs["visited_crop"])
+
+        # Retrieve the visited-area crop
+        crop = obs["visited_crop"]
+
+        # Add channel dimension if not already present
+        if crop.ndim == 3:
+            crop = crop.unsqueeze(1)
+
+        # Extract spatial features from the visited map
+        b = self.cnn(crop)
+
+        # Combine vector and spatial features
         return self.fuse(torch.cat([a, b], dim=-1)), None

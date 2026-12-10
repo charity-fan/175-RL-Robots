@@ -61,7 +61,10 @@ class IRSimNavEnv(gym.Env):
     # so that it wont show the simulation window
     metadata = {"render_modes": ["human"]}
 
-    def __init__(self, seed_pool=TRAINING_SEEDS, max_steps=MAX_STEPS, render_mode=None):
+    def __init__(self, seed_pool=TRAINING_SEEDS,
+             max_steps=MAX_STEPS, render_mode=None,
+             memory_type="none"):
+        
         super().__init__()
         self.seed_pool = list(seed_pool)
         self.max_steps = max_steps
@@ -77,6 +80,37 @@ class IRSimNavEnv(gym.Env):
         self.steps = 0
         self.goal_xy = (0.0, 0.0)
         self.map_seed = None
+
+
+        # Implementing visited-area tracking
+        # The visited grid tracks which areas the robot has visited
+        # Implementing visited-area tracking
+        self.memory_type = memory_type
+
+        # Physical dimensions of each grid cell
+        self.grid_resolution = CELL_M
+
+        # Origin of the world
+        self.x_min = 0.0
+        self.y_min = 0.0
+
+        # Size of the local observation
+        self.crop_size = CROP
+
+        # Calculate global grid dimensions
+        grid_width = int(np.ceil(
+            WORLD_SIZE_M / self.grid_resolution
+        ))
+
+        grid_height = int(np.ceil(
+            WORLD_SIZE_M / self.grid_resolution
+        ))
+
+        # Initialize all cells as unvisited
+        self.visited_grid = np.zeros(
+            (grid_height, grid_width),
+            dtype=np.float32
+        )
 
     # Helper functions
     def _close_sim(self):
@@ -123,30 +157,136 @@ class IRSimNavEnv(gym.Env):
         return np.array([dist, np.cos(bearing), np.sin(bearing)], dtype=np.float32)
 
     def _get_obs(self):
-        ranges = np.asarray(self.sim.get_lidar_scan()["ranges"], dtype=np.float32)
-        scan = np.clip(ranges / RANGE_MAX, 0.0, 1.0).astype(np.float32)
+
+        ranges = np.asarray(
+            self.sim.get_lidar_scan()["ranges"],
+            dtype=np.float32
+        )
+
+        scan = np.clip(
+            ranges / RANGE_MAX, 0.0, 1.0
+        ).astype(np.float32)
+
+        # Generate visited-area observation
+        if self.memory_type == "visited":
+            x, y, theta = self._pose()
+            visited_crop = self._get_visited_crop(
+                x, y, theta
+            )
+        else:
+            visited_crop = np.zeros(
+                (CROP, CROP),
+                dtype=np.float32
+            )
+
         return {
-                    "scan": scan,
-                    "visited_crop": np.zeros((CROP, CROP), dtype=np.float32),
-                    "goal": self._goal_obs(),
-                }  # filled in on Day 2
+            "scan": scan,
+            "visited_crop": visited_crop,
+            "goal": self._goal_obs(),
+        }
+
+    # converts robot position to visited grid coordinates
+    def _update_visited_grid(self, x, y):
+        col = int(np.floor(
+            (x - self.x_min) / self.grid_resolution
+        ))
+        row = int(np.floor(
+            (y - self.y_min) / self.grid_resolution
+        ))
+
+        if (0 <= row < self.visited_grid.shape[0]
+            and 0 <= col < self.visited_grid.shape[1]):
+            self.visited_grid[row, col] = 1.0
+
+    def _get_visited_crop(self, x, y, theta):
+
+        # Create local coordinates centered on robot
+        offsets = (
+            np.arange(self.crop_size)
+            - self.crop_size // 2
+        ) * self.grid_resolution
+
+        lateral, forward = np.meshgrid(
+            offsets, -offsets
+        )
+
+        # Convert robot-relative coordinates
+        # into world coordinates
+        world_x = (
+            x + forward * np.cos(theta)
+            + lateral * np.sin(theta)
+        )
+
+        world_y = (
+            y + forward * np.sin(theta)
+            - lateral * np.cos(theta)
+        )
+
+        # Convert world coordinates to grid indices
+        cols = np.floor(
+            (world_x - self.x_min)
+            / self.grid_resolution
+        ).astype(int)
+
+        rows = np.floor(
+            (world_y - self.y_min)
+            / self.grid_resolution
+        ).astype(int)
+
+        # Initialize local crop
+        crop = np.zeros(
+            (self.crop_size, self.crop_size),
+            dtype=np.float32
+        )
+
+        # Ensure indices are within map boundaries
+        valid = (
+            (rows >= 0)
+            & (rows < self.visited_grid.shape[0])
+            & (cols >= 0)
+            & (cols < self.visited_grid.shape[1])
+        )
+
+        # Copy visited cells into local crop
+        crop[valid] = self.visited_grid[
+            rows[valid], cols[valid]
+        ]
+
+        return crop
 
     # Gymnasium API
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
+
         if options and "map_seed" in options:
             self.map_seed = int(options["map_seed"])
         else:
-            self.map_seed = int(self.np_random.choice(self.seed_pool))
+            self.map_seed = int(
+                self.np_random.choice(self.seed_pool)
+            )
+
         self._close_sim()
         self._open_sim(self.map_seed)
         self.steps = 0
 
-        # save starting distance
+        # Save starting distance
         x, y, theta = self._pose()
-        self.prev_dist = float(np.hypot(self.goal_xy[0] - x, self.goal_xy[1] - y))
-        
-        return self._get_obs(), {"map_seed": self.map_seed}
+
+        self.prev_dist = float(np.hypot(
+            self.goal_xy[0] - x,
+            self.goal_xy[1] - y
+        ))
+
+        # Clear memory from previous episode
+        self.visited_grid.fill(0)
+
+        # Mark starting position
+        if self.memory_type == "visited":
+            self._update_visited_grid(x, y)
+
+        return self._get_obs(), {
+            "map_seed": self.map_seed
+        }
 
     def step(self, action):
         v, w = ACTIONS[int(action)]
@@ -156,6 +296,11 @@ class IRSimNavEnv(gym.Env):
         self.steps += 1
 
         x, y, _ = self._pose()
+
+        # Update visited-area memory
+        if self.memory_type == "visited":
+            self._update_visited_grid(x, y)
+
         goal_dist = float(np.hypot(self.goal_xy[0] - x, self.goal_xy[1] - y))
         collided = bool(self.sim.robot.collision)
         reached = goal_dist < GOAL_RADIUS
@@ -177,3 +322,4 @@ class IRSimNavEnv(gym.Env):
 
     def close(self):
         self._close_sim()
+
