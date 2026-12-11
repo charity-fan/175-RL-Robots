@@ -3,3 +3,4 @@ gymnasium
 numpy
 torch
 stable-baselines3>=2.9.2
+sb3-contrib
