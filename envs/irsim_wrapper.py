@@ -25,9 +25,6 @@ ACTIONS = {0: (0.5, 0.0),     # forward: v (m/s), w (rad/s)
            1: (0.0, 1.0),     # turn left
            2: (0.0, -1.0)}    # turn right
 
-# Reward values now live in envs/reward.py
-
-# YAML World Template
 YAML_TEMPLATE = """
 world:
   height: {size}
@@ -55,8 +52,6 @@ robot:
         noise: False
 """
 
-# This inherits from gym.Env
-# So you can call reset() and step(action)
 class IRSimNavEnv(gym.Env):
 
     # If we want our code to run faster we can set render_mode to None
@@ -121,7 +116,7 @@ class IRSimNavEnv(gym.Env):
                 plt.close("all")
             else:
                 try:
-                    self.sim.end(ending_time=0)   # VERIFY: skips the 3 s closing delay
+                    self.sim.end(ending_time=0) 
                 except TypeError:
                     self.sim.end()
             self.sim = None
@@ -154,7 +149,7 @@ class IRSimNavEnv(gym.Env):
         as visited_grid (uses cell_to_loaded_index so it matches cell_to_world)."""
         obstacle = gen.grid > 50
         labels, _ = label(~obstacle)
-        reachable = labels == labels[start]          # undilated free component containing start
+        reachable = labels == labels[start]
 
         n = MAP_CELLS
         self.free_mask = np.zeros((n, n), dtype=bool)
