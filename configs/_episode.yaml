@@ -6,7 +6,7 @@ world:
   sample_time: 0.1
   offset: [0, 0]
   collision_mode: 'stop'
-  obstacle_map: 'C:/Users/vivia/OneDrive/Desktop/175Project/175-RL-Robots/saved_map/seed_10049.png'
+  obstacle_map: 'C:/Users/vivia/OneDrive/Desktop/175Project/175-RL-Robots/saved_map/seed_0.png'
   mdownsample: 1
   fog_map: true
   fog_map_resolution: 0.2
@@ -14,8 +14,8 @@ world:
 robot:
   - kinematics: {name: 'diff'}
     shape: {name: 'circle', radius: 0.2}
-    state: [0.7000000000000001, 0.7000000000000001, 0.0]
-    goal: [7.300000000000001, 3.1, 0.0]
+    state: [0.7000000000000001, 7.300000000000001, 0.0]
+    goal: [1.7000000000000002, 2.1, 0.0]
     sensors:
       - name: 'lidar2d'
         range_min: 0

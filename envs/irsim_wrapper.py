@@ -22,8 +22,9 @@ ACTIONS = {0: (0.5, 0.0),     # forward: v (m/s), w (rad/s)
 
 # PLACEHOLDER REWARD VALUES (I WILL EDIT THIS LATER)
 # changed collision penalty to -6
-STEP_PENALTY, GOAL_BONUS, COLLISION_PENALTY = -0.01, 10.0, -6.0
-
+STEP_PENALTY = -0.01
+GOAL_BONUS = 10.0
+COLLISION_PENALTY = -6.0
 
 # YAML World Template
 YAML_TEMPLATE = """
@@ -269,6 +270,9 @@ class IRSimNavEnv(gym.Env):
         self._open_sim(self.map_seed)
         self.steps = 0
 
+        # NEW: Reset consecutive turning counter
+        self.consecutive_turns = 0
+
         # Save starting distance
         x, y, theta = self._pose()
 
@@ -289,10 +293,14 @@ class IRSimNavEnv(gym.Env):
         }
 
     def step(self, action):
-        v, w = ACTIONS[int(action)]
+        action = int(action)
+        v, w = ACTIONS[action]
+
         self.sim.step(np.array([[v], [w]]))
+
         if self.render_mode == "human":
             self.sim.render(0.01)
+
         self.steps += 1
 
         x, y, _ = self._pose()
@@ -301,25 +309,46 @@ class IRSimNavEnv(gym.Env):
         if self.memory_type == "visited":
             self._update_visited_grid(x, y)
 
-        goal_dist = float(np.hypot(self.goal_xy[0] - x, self.goal_xy[1] - y))
+        goal_dist = float(np.hypot(
+            self.goal_xy[0] - x,
+            self.goal_xy[1] - y
+        ))
+
         collided = bool(self.sim.robot.collision)
         reached = goal_dist < GOAL_RADIUS
         terminated = collided or reached
         truncated = (self.steps >= self.max_steps) and not terminated
 
-        # increasing reward if robot moved closer to goal, penalizing if moving away
-        # 2.0 is a manually chosen heuristic; might need to tune later
-        reward = STEP_PENALTY + 2.0 * (self.prev_dist - goal_dist)
-        self.prev_dist = goal_dist # update prev distance for next move
+        # Reward moving closer to the goal
+        # Penalize moving away from the goal
+        #progress = self.prev_dist - goal_dist
+        reward = STEP_PENALTY + 2.0 * (
+            self.prev_dist - goal_dist
+        )
+    
+        # Update previous distance for next move
+        self.prev_dist = goal_dist
+
+        # Reward reaching the goal
         if reached:
             reward += GOAL_BONUS
+
+        # Penalize collisions
         if collided:
             reward += COLLISION_PENALTY
 
-        info = {"map_seed": self.map_seed, "steps": self.steps, "success": reached,
-                "collision": collided, "timeout": truncated, "goal_dist": goal_dist}
-        return self._get_obs(), reward, terminated, truncated, info
+        info = {
+            "map_seed": self.map_seed,
+            "steps": self.steps,
+            "success": reached,
+            "collision": collided,
+            "timeout": truncated,
+            "goal_dist": goal_dist,
+            "consecutive_turns": self.consecutive_turns
+        }
 
+        return self._get_obs(), reward, terminated, truncated, info
+    
     def close(self):
         self._close_sim()
 
