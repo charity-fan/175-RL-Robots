@@ -36,5 +36,10 @@ class VisitedMap(nn.Module):
 
     def forward(self, obs, hidden = None):
         a = self.mlp(torch.cat([obs["scan"], obs["goal"]], dim=-1))
-        b = self.cnn(obs["visited_crop"])
+
+        crop = obs["visited_crop"]
+        if crop.ndim == 3:            # (B, H, W) -> (B, 1, H, W): add the channel dim
+            crop = crop.unsqueeze(1)
+        b = self.cnn(crop)
+
         return self.fuse(torch.cat([a, b], dim=-1)), None

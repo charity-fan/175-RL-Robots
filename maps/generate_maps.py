@@ -93,7 +93,11 @@ def save_map(seed, directory = DIRECTORY):
     os.makedirs(directory, exist_ok=True)
     gen, start, goal = make_map(seed)
     path = os.path.join(directory, f"seed_{seed}.png")
-    gen.save_as_image(path)
+    # write to a per-process temp file, then swap it in atomically, so parallel
+    # envs never read a half-written PNG
+    tmp_path = os.path.join(directory, f"seed_{seed}_tmp{os.getpid()}.png")
+    gen.save_as_image(tmp_path)
+    os.replace(tmp_path, path)
 
     # Convert the type of the start and goal coord into tuples w ints
     start = tuple(int(value) for value in start)
