@@ -2,7 +2,7 @@ import os, sys, time
 import numpy as np
 import pandas as pd
 from sb3_contrib import RecurrentPPO
-from stable_baselines3 import PPO
+from stable_baselines3 import PPO, DQN
 from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 from stable_baselines3.common.callbacks import CheckpointCallback
 from stable_baselines3.common.env_checker import check_env
@@ -16,10 +16,16 @@ from memory.visited_map import VisitedMap
 TEST_SEEDS = list(TESTING_SEEDS)[:50]
 TRAIN_EVAL_SEEDS = list(TRAINING_SEEDS)[:50]
 MEMORY_TYPES = ("none", "visited", "recurrent")
+ALGOS = ("ppo", "dqn")
 
 # Identical for every memory condition so only memory differs
 N_ENVS = 8   # keep fixed so runs are comparable; uses up to 8 CPU cores
 PPO_KWARGS = dict(n_steps=512, batch_size=256, ent_coef=0.01, gamma=0.99, verbose=1)
+# train_freq=1 with 8 envs = 8 transitions per round; 2 gradient steps -> ~1 update per 4 transitions
+DQN_KWARGS = dict(learning_rate=1e-4, buffer_size=200_000, learning_starts=10_000,
+                  batch_size=64, gamma=0.99, train_freq=1, gradient_steps=2,
+                  target_update_interval=2_000, exploration_fraction=0.2,
+                  exploration_final_eps=0.05, verbose=1)
 
 
 class Extractor(BaseFeaturesExtractor):
@@ -37,7 +43,13 @@ def env_memory_type(memory):
     return "visited" if memory == "visited" else "none"
 
 
-def make_model(env, memory, seed):
+def make_model(env, memory, seed, algo="ppo"):
+    if algo == "dqn":
+        return DQN("MultiInputPolicy", env, seed=seed,
+                   policy_kwargs=dict(features_extractor_class=Extractor,
+                                      features_extractor_kwargs=dict(memory_type=env_memory_type(memory)),
+                                      net_arch=[64]),
+                   **DQN_KWARGS)
     extractor = dict(features_extractor_class=Extractor,
                      features_extractor_kwargs=dict(memory_type=env_memory_type(memory)),
                      net_arch=dict(pi=[64], vf=[64]))
@@ -48,19 +60,25 @@ def make_model(env, memory, seed):
     return PPO("MultiInputPolicy", env, seed=seed, policy_kwargs=extractor, **PPO_KWARGS)
 
 
-def run_name(memory, seed):
-    return f"ppo_{memory}_s{seed}"
+def run_name(memory, seed, algo="ppo"):
+    return f"{algo}_{memory}_s{seed}"
 
 
-def train(steps, memory, seed=0):
-    name = run_name(memory, seed)
+def load_model(path, memory, algo):
+    if algo == "dqn":
+        return DQN.load(path)
+    return (RecurrentPPO if memory == "recurrent" else PPO).load(path)
+
+
+def train(steps, memory, seed=0, algo="ppo"):
+    name = run_name(memory, seed, algo)
     os.makedirs("logs", exist_ok=True)
     env = VecMonitor(
         SubprocVecEnv([lambda: IRSimNavEnv(memory_type=env_memory_type(memory)) for _ in range(N_ENVS)]),
         filename=f"logs/{name}",
         info_keywords=("success", "collisions", "coverage"),
     )
-    model = make_model(env, memory, seed)
+    model = make_model(env, memory, seed, algo)
     try:
         model.learn(steps, callback=CheckpointCallback(max(50_000 // N_ENVS, 1), f"checkpoints/{name}"))
         model.save(f"trained_{name}")
@@ -68,9 +86,9 @@ def train(steps, memory, seed=0):
         env.close()
 
 
-def evaluate(path, memory, deterministic, seeds, render=False):
+def evaluate(path, memory, deterministic, seeds, render=False, algo="ppo"):
     env = IRSimNavEnv(memory_type=env_memory_type(memory), render_mode="human" if render else None)
-    model = (RecurrentPPO if memory == "recurrent" else PPO).load(path)
+    model = load_model(path, memory, algo)
     model.set_random_seed(0)
     rows = []
     try:
@@ -140,6 +158,11 @@ if __name__ == "__main__":
     memory = arg("--memory", "none")
     assert memory in MEMORY_TYPES, f"--memory must be one of {MEMORY_TYPES}"
     seed = int(arg("--seed", 0))
+    # --algo defaults to whatever the model file name says (trained_dqn_... -> dqn), else ppo
+    default_algo = "dqn" if mode == "eval" and "dqn_" in os.path.basename(sys.argv[2]) else "ppo"
+    algo = arg("--algo", default_algo)
+    assert algo in ALGOS, f"--algo must be one of {ALGOS}"
+    assert not (algo == "dqn" and memory == "recurrent"), "recurrent DQN is not supported"
 
     if mode == "check":
         env = IRSimNavEnv(memory_type=env_memory_type(memory))
@@ -147,12 +170,12 @@ if __name__ == "__main__":
         env.close()
         print("OK")
     elif mode == "train":
-        train(int(sys.argv[2]), memory, seed)
+        train(int(sys.argv[2]), memory, seed, algo)
     elif mode == "eval":
         evaluate(sys.argv[2], memory,
                  deterministic="--stochastic" not in sys.argv,
                  seeds=TRAIN_EVAL_SEEDS if "--train-maps" in sys.argv else TEST_SEEDS,
-                 render="--render" in sys.argv)
+                 render="--render" in sys.argv, algo=algo)
     elif mode == "plot":
         plot(sys.argv[2:])
     else:
